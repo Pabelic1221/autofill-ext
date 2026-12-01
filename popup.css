@@ -136,3 +136,12 @@ input[type=password]:focus{outline:2px solid var(--accent);outline-offset:-1px}
 .frame-row{display:flex;align-items:center;gap:8px;margin:0 14px 8px;font-size:12px;color:var(--muted)}
 .frame-row[hidden]{display:none}
 .frame-row select{flex:1;max-width:none;min-width:0}
+
+/* data tab + record picker */
+.tabs button{padding:8px 7px;font-size:12.5px}
+#recSel{flex:1;max-width:none;min-width:0}
+#dataInfo{margin-bottom:6px}
+#dataInfo .chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+#dataInfo .chip{padding:2px 9px}
+
+.mapSel{max-width:240px;font-size:12px;padding:2px 6px}

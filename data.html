@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Custom Autofill · Excel data</title>
+  <link rel="stylesheet" href="popup.css">
+  <style>
+    body{width:auto;max-width:760px;margin:32px auto;padding:0 16px}
+    h1{font-size:20px;margin:0 0 4px}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;margin:12px 0}
+    .card p{margin:4px 0}
+    .drop{border:2px dashed var(--border);text-align:center;padding:28px 14px;border-radius:12px;background:var(--card)}
+    .drop.over{border-color:var(--accent);background:var(--accent-soft)}
+    .row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0;align-items:center}
+    .row label{font-size:12px;color:var(--muted)}
+    .scroll{overflow:auto;max-height:260px;border:1px solid var(--border);border-radius:8px;margin-top:10px}
+    table{border-collapse:collapse;font-size:12px;width:100%}
+    th,td{padding:4px 8px;border-bottom:1px solid var(--border);white-space:nowrap;text-align:left}
+    #recog details{margin:8px 0} #recog summary{cursor:pointer;font-weight:600}
+    #recog .chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+    #recog .chip{background:var(--accent-soft);color:var(--accent);border-radius:20px;padding:2px 9px;font-size:12px}
+    th{background:var(--accent-soft);color:var(--accent);position:sticky;top:0}
+    #msg{margin:10px 0;font-weight:600} #msg.ok{color:var(--ok)} #msg.bad{color:var(--danger)}
+    .stat{display:inline-block;background:var(--accent-soft);color:var(--accent);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-right:6px}
+    input[type=number]{width:70px;font:inherit;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:5px}
+  </style>
+</head>
+<body>
+  <h1>Fill forms from an Excel / CSV file</h1>
+  <p class="hint">Each <b>column header</b> is a field name and each <b>row</b> is one record (for example one patient).
+    Headers can list several names with <code>|</code>, like <code>first name | fname</code>. Empty cells are skipped, so your profile rules still fill the rest.</p>
+
+  <div class="card" id="current"></div>
+
+  <div id="drop" class="drop">
+    <p><b>Drop your Excel (.xlsx) or CSV file here</b></p>
+    <p class="hint">or</p>
+    <button id="choose" class="primary" style="flex:none">Choose file…</button>
+    <input type="file" id="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden>
+    <p class="hint" style="margin-top:12px">No file yet? <a href="#" id="template">Download a template made from my profile rules</a></p>
+  </div>
+
+  <div id="setup" class="card" hidden>
+    <p><b id="fname"></b></p>
+    <div class="row">
+      <label>Sheet <select id="sheet"></select></label>
+      <label>Header row <input type="number" id="headerRow" min="1" value="1"></label>
+      <label>Dates as
+        <select id="dateFmt">
+          <option value="mdy">MM/DD/YYYY</option>
+          <option value="dmy">DD/MM/YYYY</option>
+          <option value="iso">YYYY-MM-DD</option>
+        </select></label>
+      <label>Record name <select id="labelCol"></select></label>
+    </div>
+    <p id="stats" style="margin-top:10px"></p>
+    <div id="recog"></div>
+    <div class="scroll"><table id="preview"></table></div>
+    <p class="hint">Tip: format phone and ID columns as <b>Text</b> in Excel so leading zeros (like 0912…) are kept.</p>
+    <div class="row">
+      <button id="save" class="primary" style="flex:none">Use this data</button>
+      <button id="clearMap" class="ghost" title="Forget which website fields your Excel columns were mapped to">Clear column mappings</button>
+    </div>
+  </div>
+
+  <div id="msg" role="status"></div>
+  <script src="xlsx-lite.js"></script>
+  <script src="concepts.js"></script>
+  <script src="data-core.js"></script>
+  <script src="data.js"></script>
+</body>
+</html>

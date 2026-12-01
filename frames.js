@@ -26,7 +26,7 @@
       if (r.__timeout) return { frame: f, status: "timeout" };
       let v = r[0]?.result;
       if (v == null) {   // script isn't in this frame yet (about:blank, written by script, or opened before an update)
-        const inj = await timeout(chrome.scripting.executeScript({ target, files: ["fill.js"] }), 3000);
+        const inj = await timeout(chrome.scripting.executeScript({ target, files: ["concepts.js", "fill.js"] }), 3000);
         if (inj.__timeout) return { frame: f, status: "timeout" };
         r = await timeout(call(), 4000);
         if (r.__timeout) return { frame: f, status: "timeout" };

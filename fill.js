@@ -8,15 +8,19 @@
   let undoStack = [];
 
   // ---------- storage ----------
-  const store = () => new Promise(r => chrome.storage.local.get(null, r));
+  const KEYS = ["profiles", "activeProfile", "flows", "autoSites", "skipFilled", "highlight", "smart", "activeRecord"];
+  const store = () => new Promise(r => chrome.storage.local.get(KEYS, r));   // not the big Excel dataset
   async function load(profileId) {
     const d = await store();
     const ps = d.profiles || [];
     const p = ps.find(p => p.id === profileId) || ps.find(p => p.id === d.activeProfile) || ps[0];
-    const rules = (p?.rules || [])
+    const profileRules = (p?.rules || [])
       .filter(r => r.enabled !== false && r.keys?.length)
       .map(r => ({ id: r.id, keys: r.keys, value: r.value ?? "", concepts: conceptsOfRule(r.keys) }));
-    return { rules, d };
+    // the selected Excel / CSV record comes first, so it wins over the profile's defaults
+    const rec = d.activeRecord && d.activeRecord.enabled !== false ? d.activeRecord.rules || [] : [];
+    const recRules = rec.map((r, i) => ({ id: "rec" + i, src: "record", keys: r.keys, value: r.value, concepts: conceptsOfRule(r.keys) }));
+    return { rules: [...recRules, ...profileRules], d };
   }
 
   // ---------- describing fields ----------
@@ -58,64 +62,7 @@
   const mk = raw => { const pieces = raw.map(norm); return { raw, pieces, hay: pieces.join(" ") }; };
 
   // ---------- smart matching: synonyms, autocomplete hints, typos ----------
-  const CONCEPTS = {
-    firstname:   { label: "first name",     syn: ["firstname","namefirst","fname","givenname","forename","firstnm"], ac: ["given-name"] },
-    middlename:  { label: "middle name",    syn: ["middlename","namemiddle","mname","middleinitial","middleinit"], ac: ["additional-name"] },
-    lastname:    { label: "last name",      syn: ["lastname","namelast","lname","surname","familyname","lastnm"], ac: ["family-name"] },
-    fullname:    { label: "full name",      syn: ["name","fullname","completename","yourname","applicantname","customername","contactname"], ac: ["name"] },
-    email:       { label: "email",          syn: ["email","emailaddress","emailid","eaddress","emailadd"], ac: ["email"], types: ["email"] },
-    phone:       { label: "phone",          syn: ["phone","phonenumber","phoneno","mobile","mobilenumber","mobileno","cellphone","cellnumber","contactnumber","contactno","telephone","telephonenumber","telno","tel"], ac: ["tel","tel-national"], types: ["tel"] },
-    address:     { label: "address",        syn: ["address","streetaddress","address1","addressline1","addr","homeaddress","residentialaddress","street"], ac: ["street-address","address-line1"] },
-    address2:    { label: "address line 2", syn: ["address2","addressline2","apartment","apt","suite"], ac: ["address-line2"] },
-    barangay:    { label: "barangay",       syn: ["barangay","brgy"] },
-    city:        { label: "city",           syn: ["city","town","municipality","cityortown","citymunicipality"], ac: ["address-level2"] },
-    state:       { label: "state / province", syn: ["state","province","region","stateprovince","stateorprovince"], ac: ["address-level1"] },
-    zip:         { label: "postal code",    syn: ["zip","zipcode","postal","postalcode","postcode"], ac: ["postal-code"] },
-    country:     { label: "country",        syn: ["country","nation","countryregion"], ac: ["country","country-name"] },
-    birthdate:   { label: "birth date",     syn: ["birthdate","dateofbirth","dob","birthday","bday","birthdaydate"], ac: ["bday"] },
-    age:         { label: "age",            syn: ["age"] },
-    gender:      { label: "gender",         syn: ["gender","sex"], ac: ["sex"] },
-    civilstatus: { label: "civil status",   syn: ["civilstatus","maritalstatus","marital"] },
-    nationality: { label: "nationality",    syn: ["nationality","citizenship"] },
-    company:     { label: "company",        syn: ["company","companyname","organization","organisation","employer","businessname"], ac: ["organization"] },
-    jobtitle:    { label: "job title",      syn: ["jobtitle","position","occupation","designation","profession"], ac: ["organization-title"] },
-    username:    { label: "username",       syn: ["username","userid","loginname","handle"], ac: ["username"] },
-    website:     { label: "website",        syn: ["website","websiteurl","url","homepage"], ac: ["url"], types: ["url"] },
-    message:     { label: "message",        syn: ["message","comments","comment","remarks","notes","additionalinformation"] },
-    subject:     { label: "subject",        syn: ["subject","topic"] }
-  };
-  // never auto-match these by synonym (payment / security fields)
-  const SENSITIVE = ["card","cardnumber","creditcard","cvv","cvc","ccnumber","iban","ssn","otp","captcha","securitycode","expiry","expiration"];
-
-  // split "firstName", "first_name", "ctl00_txtFirstName" into words
-  const tokens = s => (s || "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-
-  // every run of up to 4 neighbouring words, joined: "enter your first name" -> "firstname", "yourfirst"…
-  function runsOf(strs) {
-    const runs = new Set();
-    for (const s of strs) {
-      const tk = tokens(s);
-      for (let i = 0; i < tk.length; i++) {
-        let acc = "";
-        for (let j = i; j < tk.length && j < i + 4; j++) { acc += tk[j]; runs.add(acc); }
-      }
-    }
-    return runs;
-  }
-
-  // which concept(s) fit best? (longest synonym wins, so "email address" is email, not address)
-  function scoreConcepts(runs, ac, itype, isText) {
-    const score = new Map(), via = new Map();
-    const bump = (c, sc, how) => { if (sc > (score.get(c) || 0)) { score.set(c, sc); via.set(c, how); } };
-    for (const [c, def] of Object.entries(CONCEPTS)) {
-      if (def.ac && def.ac.some(x => ac.includes(x))) bump(c, 100, "autocomplete");
-      if (isText && def.types && def.types.includes(itype)) bump(c, 90, "type");
-      for (const syn of def.syn) if (runs.has(syn)) bump(c, syn.length, "synonym");
-    }
-    const max = Math.max(0, ...score.values());
-    const win = new Set([...score].filter(([, v]) => v === max).map(([c]) => c));
-    return { win, via };
-  }
+  const { CONCEPTS, SENSITIVE, tokens, runsOf, scoreConcepts } = ACFConcepts;   // see concepts.js
 
   function conceptsOf(t) {
     if (t.fc) return t.fc;
@@ -129,7 +76,7 @@
     const out = new Set();
     for (const k of keys) {
       if (/^css:/i.test(k)) continue;
-      scoreConcepts(runsOf([k]), [], "", false).win.forEach(c => out.add(c));
+      ACFConcepts.keyWin(k).forEach(c => out.add(c));
     }
     return out;
   }
@@ -327,7 +274,8 @@
     const a = norm(answer);
     if (!a) return null;
     return items.find(i => i.names.includes(a)) ||
-      items.find(i => i.names.some(n => n && (n.includes(a) || a.includes(n))));
+      items.find(i => i.names.some(n => n && n.startsWith(a))) ||
+      (a.length >= 3 ? items.find(i => i.names.some(n => n && (n.includes(a) || (n.length >= 3 && a.includes(n))))) : null);
   }
 
   function setValue(el, value) {
@@ -467,7 +415,7 @@
         missing: t.kind === "checks" && hit ? checksMissing(t, hit.rule.value) : null,
         partial: t.members && !hit ? t.members.filter(m => findRule(rules, m, d.smart !== false)).length : 0,
         concept: c ? CONCEPTS[c].label : null,
-        matched: !!hit, how: hit?.how || null, ruleId: hit?.rule.id || null,
+        matched: !!hit, how: hit?.how || null, ruleId: hit?.rule.id || null, source: hit?.rule.src || null,
         value: hit ? hit.rule.value : null,
         resolved: hit ? resolves(t, hit.rule.value) : null
       };

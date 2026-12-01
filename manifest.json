@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Custom Autofill",
-  "version": "2.8",
+  "version": "3.0",
   "description": "Fill inputs, radios, checkboxes and dropdowns from your own reusable rules.",
   "permissions": [
     "storage",
     "scripting",
     "alarms",
-    "webNavigation"
+    "webNavigation",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -38,6 +39,7 @@
         "<all_urls>"
       ],
       "js": [
+        "concepts.js",
         "fill.js"
       ],
       "all_frames": true,

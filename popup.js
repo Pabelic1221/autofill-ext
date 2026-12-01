@@ -191,10 +191,17 @@ function foundItem(f) {
   if (f.matched) {
     li.append(h("div", { class: "line" + (bad ? " bad" : "") },
       bad ? (f.missing && f.missing.length ? `Not found on this page: ${f.missing.join(", ")}` : `“${f.value}” isn’t one of the options, pick one below`)
-          : f.value === "" ? "Rule has no answer yet" : `Will fill: “${f.value}”` + (HOW[f.how] ? ` · via ${HOW[f.how]}` : "")));
+          : f.value === "" ? "Rule has no answer yet" : `Will fill: “${f.value}”` + (HOW[f.how] ? ` · via ${HOW[f.how]}` : "") + (f.source === "record" ? " · from Excel" : "")));
   }
 
   if (!f.matched && f.partial) li.append(h("div", { class: "line" }, `${f.partial} option(s) matched by their own rules`));
+
+  if (meta && f.source !== "record") {                      // point-and-click: use an Excel column for this field
+    const cols = meta.headers.map((x, i) => ({ x, i })).filter(o => o.x && !o.x.startsWith("#") && (!meta.used || meta.used[o.i]));
+    li.append(h("div", { class: "opts" }, h("select", { class: "mapSel", title: "Fill this field from an Excel column",
+      onchange: e => e.target.value && mapColumn(e.target.value, f.ruleKey || f.label) },
+      h("option", { value: "", textContent: "Use Excel column…" }), ...cols.map(o => h("option", { value: o.x, textContent: o.x })))));
+  }
 
   const choices = f.options || suggestionsFor(f);
   const multi = f.type === "checks";
@@ -248,8 +255,10 @@ $("#fill").onclick = async () => {
   const res = await inPage("fill");
   if (!res.length) return status(`Couldn't run on this page. ${frameNote()}`, "warn");
   const n = res.reduce((s, r) => s + (r.count || 0), 0);
-  n ? status(`Filled ${n} field${n > 1 ? "s" : ""}`, "ok")
-    : status(`No matching fields. Check the Detected tab. ${frameNote()}`, "warn");
+  if (!n) return status(`No matching fields. Check the Detected tab. ${frameNote()}`, "warn");
+  let note = "";
+  if (meta && rec && rec.enabled !== false) note = ` for “${meta.labels[meta.idx]}”` + (await afterFill());
+  status(`Filled ${n} field${n > 1 ? "s" : ""}${note}`, "ok");
 };
 $("#undo").onclick = async () => {
   const res = await inPage("undo");
@@ -522,9 +531,87 @@ $("#exportFile").onclick = () => {
   status("Preset downloaded", "ok");
 };
 
+/* ---------- Excel / CSV records ---------- */
+let meta = null, rec = null, armedRemove = null;
+const recLabel = i => `${meta.done && meta.done[i] ? "✓ " : ""}${i + 1}. ${meta.labels[i]}`;
+
+async function loadRecords() {
+  const d = await chrome.storage.local.get(["dataMeta", "activeRecord"]);
+  meta = d.dataMeta || null; rec = d.activeRecord || null;
+  renderRecords();
+}
+function renderRecords() {
+  const has = !!meta;
+  $("#recRow").hidden = !has;
+  if (has) {
+    $("#recSel").replaceChildren(...meta.labels.map((l, i) => h("option", { value: String(i), textContent: recLabel(i) })));
+    $("#recSel").value = String(meta.idx || 0);
+    $("#recOn").checked = rec ? rec.enabled !== false : true;
+  }
+  $("#dataInfo").replaceChildren(...(has ? [
+    h("p", {}, meta.name + (meta.sheet && meta.sheet !== "CSV" ? " · " + meta.sheet : "")),
+    h("p", { class: "hint" }, `${meta.count} record(s) · ${meta.headers.length} column(s) · ${Object.keys(meta.done || {}).length} done`),
+    h("div", { class: "chips" }, ...meta.headers.filter(Boolean).slice(0, 40).map(x => h("span", { class: "chip" }, x)))
+  ] : [h("p", { class: "hint" }, "No Excel / CSV data loaded yet.")]));
+  $("#autoAdvance").checked = !!(meta && meta.autoAdvance);
+  $("#dataRemove").disabled = !has;
+  $("#resetDone").disabled = !has;
+}
+async function selectRecord(i) {
+  if (!meta || i < 0 || i >= meta.count) return;
+  const { dataset, colMap = {} } = await chrome.storage.local.get(["dataset", "colMap"]);
+  if (!dataset) return;
+  const map = dataset.headers.map(x => colMap[x] || "");
+  rec = { idx: i, label: meta.labels[i], enabled: $("#recOn").checked, rules: DataCore.rulesFromRow(dataset.headers, dataset.rows[i], map) };
+  meta.idx = i;
+  await chrome.storage.local.set({ activeRecord: rec, dataMeta: meta });
+  renderRecords();
+}
+async function afterFill() {          // mark the record as done, maybe move on to the next one
+  meta.done = meta.done || {};
+  meta.done[meta.idx] = true;
+  if (meta.autoAdvance && meta.idx + 1 < meta.count) {
+    await selectRecord(meta.idx + 1);
+    return ` · next: “${meta.labels[meta.idx]}”`;
+  }
+  await chrome.storage.local.set({ dataMeta: meta });
+  renderRecords();
+  return "";
+}
+async function mapColumn(header, key) {
+  const { colMap = {} } = await chrome.storage.local.get("colMap");
+  const cur = colMap[header];
+  if (cur == null) colMap[header] = [ACFConcepts.guess(header) ? header : "", key].filter(Boolean).join(" | ");   // keep the header's own matching if it has one
+  else if (!cur.split("|").some(n => n.trim().toLowerCase() === key.toLowerCase())) colMap[header] = cur + " | " + key;
+  await chrome.storage.local.set({ colMap });
+  await selectRecord(meta.idx || 0);
+  status(`Column “${header}” → ${key}`, "ok");
+  $("#scan").click();
+};
+$("#recSel").onchange = e => selectRecord(+e.target.value);
+$("#recPrev").onclick = () => selectRecord((meta.idx || 0) - 1);
+$("#recNext").onclick = () => selectRecord((meta.idx || 0) + 1);
+$("#recOn").onchange = async e => {
+  if (rec) { rec.enabled = e.target.checked; await chrome.storage.local.set({ activeRecord: rec }); }
+  status(e.target.checked ? "Using the Excel record" : "Excel record is off");
+};
+$("#dataUpload").onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL("data.html") });
+$("#dataRemove").onclick = async e => {
+  if (!armedRemove) {
+    e.target.textContent = "Sure?";
+    armedRemove = setTimeout(() => { armedRemove = null; e.target.textContent = "Remove data"; }, 3000);
+    return;
+  }
+  clearTimeout(armedRemove); armedRemove = null; e.target.textContent = "Remove data";
+  await chrome.storage.local.remove(["dataset", "dataMeta", "activeRecord"]);
+  meta = rec = null; renderRecords(); status("Excel data removed");
+};
+$("#autoAdvance").onchange = async e => { if (meta) { meta.autoAdvance = e.target.checked; await chrome.storage.local.set({ dataMeta: meta }); } };
+$("#resetDone").onclick = async () => { if (meta) { meta.done = {}; await chrome.storage.local.set({ dataMeta: meta }); renderRecords(); } };
+
 /* ---------- init ---------- */
 (async () => {
-  S = await chrome.storage.local.get(null);
+  S = await chrome.storage.local.get(["profiles", "activeProfile", "flows", "autoSites", "skipFilled", "highlight", "smart", "gh", "updateInfo"]);
   if (!S.profiles?.length) { S = defaults(); await persist(); }
   S.autoSites ||= [];
   S.flows ||= [];
@@ -549,4 +636,5 @@ $("#exportFile").onclick = () => {
   renderProfiles(); renderRules(); renderSites(); syncSite();
   initUpdates(updateInfo);
   loadFrames();
+  loadRecords();
 })();

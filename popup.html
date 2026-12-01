@@ -25,6 +25,13 @@
     <button id="updNow">Update now</button>
   </div>
 
+  <div id="recRow" class="frame-row" hidden>
+    <button id="recPrev" class="ghost mini" title="Previous record">◀</button>
+    <select id="recSel" aria-label="Record from Excel / CSV"></select>
+    <button id="recNext" class="ghost mini" title="Next record">▶</button>
+    <span class="switch" title="Use the Excel / CSV record"><input type="checkbox" id="recOn"><i></i></span>
+  </div>
+
   <label class="site-row">
     <span id="siteLabel">Auto-fill on this site</span>
     <span class="switch"><input type="checkbox" id="siteAuto"><i></i></span>
@@ -34,6 +41,7 @@
     <button data-tab="rules" class="on">Rules</button>
     <button data-tab="detected">Detected</button>
     <button data-tab="flows">Flows</button>
+    <button data-tab="data">Data</button>
     <button data-tab="settings">Settings</button>
   </nav>
 
@@ -54,6 +62,18 @@
       <p class="hint">A flow fills each page of a multi-page form in turn, and can click Next for you. Each step is matched by the page's URL.</p>
       <div id="flows"></div>
       <button id="newFlow" class="dashed">+ New flow for this site</button>
+    </section>
+
+    <section id="tab-data" hidden>
+      <p class="hint">Fill forms from an Excel or CSV file: each column header is a field name and each row is one record (for example one patient).</p>
+      <div id="dataInfo"></div>
+      <div class="row">
+        <button id="dataUpload" class="ghost">Upload Excel / CSV…</button>
+        <button id="dataRemove" class="ghost danger">Remove data</button>
+      </div>
+      <label class="check"><input type="checkbox" id="autoAdvance"> After filling, move to the next record</label>
+      <div class="row"><button id="resetDone" class="ghost">Clear ✓ marks</button></div>
+      <p class="hint">Data stays in this browser only. It is not synced or uploaded, but it is not encrypted either. Remove it when you're done.</p>
     </section>
 
     <section id="tab-settings" hidden>
@@ -111,6 +131,8 @@
   <footer>Shortcut: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> fills the page · change it at chrome://extensions/shortcuts</footer>
   <script src="updater.js"></script>
   <script src="frames.js"></script>
+  <script src="concepts.js"></script>
+  <script src="data-core.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
