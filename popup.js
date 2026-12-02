@@ -47,6 +47,24 @@ async function inPage(name, arg) {
   } catch { return []; }
 }
 
+// what the scan left out, e.g. "Not scanned: 3 disabled, 2 hidden"
+async function skipNotes(tabId) {
+  let rs = [];
+  try { rs = (await Frames.run(tabId, "skips", null, frameSel)).filter(r => r.status === "ok").map(r => r.value); } catch {}
+  const sum = k => rs.reduce((n, s) => n + ((s[k] && s[k].count) || 0), 0);
+  const names = k => rs.flatMap(s => (s[k] ? s[k].labels : [])).slice(0, 12).join(", ");
+  const out = [];
+  const parts = [["disabled", "disabled"], ["readonly", "read-only"], ["hidden", "hidden"]].filter(([k]) => sum(k));
+  if (parts.length) {
+    const li = h("li", { class: "empty", title: parts.map(([k, t]) => `${t}: ${names(k)}`).join("\n") },
+      "Not scanned: " + parts.map(([k, t]) => `${sum(k)} ${t}`).join(", "));
+    out.push(li);
+  }
+  const inc = rs.reduce((n, s) => n + (s.sections || 0), 0);
+  if (inc) out.push(h("li", { class: "empty" }, `Included ${inc} field(s) from collapsed sections`));
+  return out;
+}
+
 // "3/4 frames reachable (modal: timeout)" so you can see why something wasn't found
 function frameNote() {
   const rs = Frames.last || [];
@@ -57,7 +75,7 @@ function frameNote() {
 }
 
 /* ---------- tabs ---------- */
-let scanned = false;
+let scanned = false, lastFound = [];
 function showTab(name) {
   if (name === "detected" && !scanned) { scanned = true; setTimeout(() => $("#scan").click(), 0); }   // auto-scan on first open
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
@@ -175,6 +193,7 @@ function foundItem(f) {
     h("small", {}, f.type + (f.itype && f.itype !== f.type && f.type === "text" ? " · " + f.itype : "") +
       (!f.matched && f.concept ? " · looks like: " + f.concept : "") +
       ((f.type === "radio" || f.type === "checks") && f.current ? " · selected now: " + f.current : "") +
+      (f.legend && f.type !== "checks" && f.label !== f.legend ? " · fieldset: " + f.legend : "") +
       (f.frame && f.frame !== "Top page" ? " · in " + f.frame : "")));
 
   const right = f.matched
@@ -199,7 +218,7 @@ function foundItem(f) {
   if (meta && f.source !== "record") {                      // point-and-click: use an Excel column for this field
     const cols = meta.headers.map((x, i) => ({ x, i })).filter(o => o.x && !o.x.startsWith("#") && (!meta.used || meta.used[o.i]));
     li.append(h("div", { class: "opts" }, h("select", { class: "mapSel", title: "Fill this field from an Excel column",
-      onchange: e => e.target.value && mapColumn(e.target.value, f.ruleKey || f.label) },
+      onchange: e => e.target.value && mapColumn(e.target.value, mapKey(f)) },
       h("option", { value: "", textContent: "Use Excel column…" }), ...cols.map(o => h("option", { value: o.x, textContent: o.x })))));
   }
 
@@ -241,12 +260,14 @@ $("#scan").onclick = async () => {
   annotateFrames(res);
   const found = res.filter(r => r.status === "ok")
     .flatMap(r => r.value.map(f => ({ ...f, frame: res.length > 1 ? r.frame.name : "" })));
+  lastFound = found;
+  const notes = await skipNotes(tab.id);
   const ul = $("#found");
   if (!found.length) {
-    ul.replaceChildren(h("li", { class: "empty" }, `Nothing found. ${frameNote()}`));
+    ul.replaceChildren(h("li", { class: "empty" }, `Nothing found. ${frameNote()}`), ...notes);
     return;
   }
-  ul.replaceChildren(...found.map(foundItem), h("li", { class: "empty" }, frameNote()));
+  ul.replaceChildren(...found.map(foundItem), h("li", { class: "empty" }, frameNote()), ...notes);
 };
 
 /* ---------- fill / undo ---------- */
@@ -340,6 +361,7 @@ $("#delp").onclick = e => {
 };
 
 /* ---------- behaviour + backup ---------- */
+$("#hiddenSections").onchange = e => { S.hiddenSections = e.target.checked; persist(); };
 $("#smart").onchange = e => { S.smart = e.target.checked; persist(); };
 $("#skipFilled").onchange = e => { S.skipFilled = e.target.checked; persist(); };
 $("#highlight").onchange = e => { S.highlight = e.target.checked; persist(); };
@@ -555,6 +577,7 @@ function renderRecords() {
   ] : [h("p", { class: "hint" }, "No Excel / CSV data loaded yet.")]));
   $("#autoAdvance").checked = !!(meta && meta.autoAdvance);
   $("#dataRemove").disabled = !has;
+  $("#suggest").hidden = !has;
   $("#resetDone").disabled = !has;
 }
 async function selectRecord(i) {
@@ -578,16 +601,47 @@ async function afterFill() {          // mark the record as done, maybe move on 
   renderRecords();
   return "";
 }
-async function mapColumn(header, key) {
-  const { colMap = {} } = await chrome.storage.local.get("colMap");
+function addMap(colMap, header, key) {
   const cur = colMap[header];
   if (cur == null) colMap[header] = [ACFConcepts.guess(header) ? header : "", key].filter(Boolean).join(" | ");   // keep the header's own matching if it has one
   else if (!cur.split("|").some(n => n.trim().toLowerCase() === key.toLowerCase())) colMap[header] = cur + " | " + key;
+}
+const mapKey = f => (f.type === "checks" ? (f.ruleKey || f.label) : (f.attrName || f.attrId || f.ruleKey || f.label));
+async function applyMappings(list) {
+  const { colMap = {} } = await chrome.storage.local.get("colMap");
+  list.forEach(m => addMap(colMap, m.header, m.key));
   await chrome.storage.local.set({ colMap });
   await selectRecord(meta.idx || 0);
-  status(`Column “${header}” → ${key}`, "ok");
+  status(list.length === 1 ? `Column “${list[0].header}” → ${list[0].key}` : `${list.length} columns mapped`, "ok");
+  $("#suggestBox").replaceChildren();
   $("#scan").click();
+}
+const mapColumn = (header, key) => applyMappings([{ header, key }]);
+
+// guess columns for fields that nothing fills yet; you review and tick what to keep
+$("#suggest").onclick = () => {
+  const box = $("#suggestBox");
+  if (!meta) return;
+  const sug = DataCore.suggestMappings(lastFound.filter(f => !f.matched), meta.headers, meta.used);
+  if (!sug.length) return box.replaceChildren(h("p", { class: "hint" }, "No confident guesses. Use the “Use Excel column…” list on a field instead."));
+  const rows = sug.map(m => {
+    const cb = h("input", { type: "checkbox", checked: true });
+    return { m, cb, li: h("li", {}, cb, h("div", { class: "meta" }, h("b", { title: m.key }, `${m.field.label}`), h("small", {}, `${m.key} ← ${m.header}`))) };
+  });
+  box.replaceChildren(
+    h("p", { class: "hint" }, `${sug.length} guess(es). Untick any that look wrong, then apply.`),
+    h("ul", { class: "list" }, ...rows.map(r => r.li)),
+    h("button", { class: "primary", style: "flex:none;width:100%", onclick: () => applyMappings(rows.filter(r => r.cb.checked).map(r => r.m)) }, "Apply selected"));
 };
+
+$("#copyFields").onclick = async () => {
+  const lines = ["label\ttype\tname\tid\toptions\tfilled_by"].concat(lastFound.map(f =>
+    [f.label, f.type, f.attrName || "", f.attrId || "", (f.options || []).join("; "), f.matched ? (f.source === "record" ? "excel" : "rule") : ""]
+      .map(x => String(x).replace(/\s+/g, " ")).join("\t")));
+  try { await navigator.clipboard.writeText(lines.join("\n")); status(`Copied ${lastFound.length} fields`, "ok"); }
+  catch { status("Couldn't copy. Allow clipboard access and try again.", "warn"); }
+};
+
 $("#recSel").onchange = e => selectRecord(+e.target.value);
 $("#recPrev").onclick = () => selectRecord((meta.idx || 0) - 1);
 $("#recNext").onclick = () => selectRecord((meta.idx || 0) + 1);
@@ -611,13 +665,14 @@ $("#resetDone").onclick = async () => { if (meta) { meta.done = {}; await chrome
 
 /* ---------- init ---------- */
 (async () => {
-  S = await chrome.storage.local.get(["profiles", "activeProfile", "flows", "autoSites", "skipFilled", "highlight", "smart", "gh", "updateInfo"]);
+  S = await chrome.storage.local.get(["profiles", "activeProfile", "flows", "autoSites", "skipFilled", "highlight", "smart", "hiddenSections", "gh", "updateInfo"]);
   if (!S.profiles?.length) { S = defaults(); await persist(); }
   S.autoSites ||= [];
   S.flows ||= [];
   S.skipFilled ??= false;
   S.highlight ??= true;
   S.smart ??= true;
+  S.hiddenSections ??= true;
   const updateInfo = S.updateInfo; delete S.updateInfo;   // owned by the updater, don't overwrite
   S.gh = { ...Updater.DEFAULTS, ...(S.gh || {}) };
 
@@ -631,6 +686,7 @@ $("#resetDone").onclick = async () => { if (meta) { meta.done = {}; await chrome
   else { $("#siteLabel").textContent = "Auto-fill (open a website first)"; $(".site-row").classList.add("disabled"); }
 
   $("#smart").checked = S.smart;
+  $("#hiddenSections").checked = S.hiddenSections;
   $("#skipFilled").checked = S.skipFilled;
   $("#highlight").checked = S.highlight;
   renderProfiles(); renderRules(); renderSites(); syncSite();

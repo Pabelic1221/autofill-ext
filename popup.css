@@ -145,3 +145,7 @@ input[type=password]:focus{outline:2px solid var(--accent);outline-offset:-1px}
 #dataInfo .chip{padding:2px 9px}
 
 .mapSel{max-width:240px;font-size:12px;padding:2px 6px}
+
+#suggestBox{margin:6px 0}
+#suggestBox .list li{align-items:center}
+#suggestBox input[type=checkbox]{flex:none}

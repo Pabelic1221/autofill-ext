@@ -9,6 +9,7 @@
         : ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" })[e])
     .replace(/_x([0-9A-Fa-f]{4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16)));
   const attrs = tag => { const o = {}; for (const m of tag.matchAll(/([\w:.-]+)\s*=\s*(["'])(.*?)\2/g)) o[m[1]] = m[3]; return o; };
+  const numStr = v => (/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(v) && Number.isFinite(+v)) ? String(+(+v).toPrecision(15)) : decode(v);
   const textOf = s => [...s.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => decode(m[1])).join("");
 
   // ---------- zip ----------
@@ -82,7 +83,7 @@
         else if (ca.t === "str") val = decode(v ?? "");
         else if (ca.t === "b") val = v === "1" ? "TRUE" : "FALSE";
         else if (ca.t === "e") val = "";
-        else if (v != null && v !== "") val = dateXf[+ca.s] ? { serial: parseFloat(v) } : decode(v);
+        else if (v != null && v !== "") val = dateXf[+ca.s] ? { serial: parseFloat(v) } : numStr(v);
         row[ci] = val;
       }
       for (let i = 0; i < row.length; i++) if (row[i] === undefined) row[i] = "";

@@ -54,7 +54,12 @@
 
     <section id="tab-detected" hidden>
       <p class="hint">Scans automatically when you open this tab. See each field on this page (including radio groups and their options), what it accepts, and what will be filled. Click an option or suggestion to save it as the answer.</p>
-      <button id="scan" class="ghost wide">Rescan this page</button>
+      <div class="row">
+        <button id="scan" class="ghost" style="flex:1">Rescan this page</button>
+        <button id="suggest" class="ghost" hidden title="Guess which Excel column belongs to each unmatched field">Suggest Excel columns</button>
+        <button id="copyFields" class="ghost" title="Copy every field (label, name, id, options) to the clipboard">Copy field list</button>
+      </div>
+      <div id="suggestBox"></div>
       <ul id="found" class="list"></ul>
     </section>
 
@@ -79,6 +84,7 @@
     <section id="tab-settings" hidden>
       <h4>Behaviour</h4>
       <label class="check"><input type="checkbox" id="smart"> Smart matching (synonyms, typos, autocomplete hints)</label>
+      <label class="check"><input type="checkbox" id="hiddenSections"> Include fields in collapsed sections (fieldsets, tabs, accordions)</label>
       <label class="check"><input type="checkbox" id="skipFilled"> Don’t overwrite fields that already have a value</label>
       <label class="check"><input type="checkbox" id="highlight"> Briefly highlight filled fields</label>
 

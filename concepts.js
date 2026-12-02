@@ -73,13 +73,13 @@
   }
 
   // which concept(s) fit best? (longest synonym wins, so "email address" is email, not address)
-  function scoreConcepts(runs, ac, itype, isText) {
+  function scoreConcepts(runs, ac, itype, isText, nTok) {
     const score = new Map(), via = new Map();
     const bump = (c, sc, how) => { if (sc > (score.get(c) || 0)) { score.set(c, sc); via.set(c, how); } };
     for (const [c, def] of Object.entries(CONCEPTS)) {
       if (def.ac && def.ac.some(x => ac.includes(x))) bump(c, 100, "autocomplete");
       if (isText && def.types && def.types.includes(itype)) bump(c, 90, "type");
-      for (const syn of def.syn) if (runs.has(syn)) bump(c, syn.length, "synonym");
+      for (const syn of def.syn) if (runs.has(syn) && (syn.length > 4 || !nTok || nTok <= 2)) bump(c, syn.length, "synonym");   // short words need a short field name
     }
     const max = Math.max(0, ...score.values());
     const win = new Set([...score].filter(([, v]) => v === max).map(([c]) => c));
@@ -117,5 +117,5 @@
     const c = [...keyWin(key)][0];
     return c ? CONCEPTS[c].label : null;
   };
-  root.ACFConcepts = { CONCEPTS, SENSITIVE, tokens, runsOf, scoreConcepts, keyWin, guess };
+  root.ACFConcepts = { CONCEPTS, SENSITIVE, KEY_IGNORE, tokens, runsOf, scoreConcepts, keyWin, guess };
 })();

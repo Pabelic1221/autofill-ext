@@ -8,7 +8,7 @@
   let undoStack = [];
 
   // ---------- storage ----------
-  const KEYS = ["profiles", "activeProfile", "flows", "autoSites", "skipFilled", "highlight", "smart", "activeRecord"];
+  const KEYS = ["profiles", "activeProfile", "flows", "autoSites", "skipFilled", "highlight", "smart", "hiddenSections", "activeRecord"];
   const store = () => new Promise(r => chrome.storage.local.get(KEYS, r));   // not the big Excel dataset
   async function load(profileId) {
     const d = await store();
@@ -59,7 +59,11 @@
   const rValue = r => (r.tagName === "INPUT" ? r.value : (r.getAttribute("data-value") || r.getAttribute("aria-label") || txt(r)));
   const rChecked = r => (r.tagName === "INPUT" ? r.checked : r.getAttribute("aria-checked") === "true");
   const optLabel = r => radioLabels(r)[0] || rValue(r);
-  const mk = raw => { const pieces = raw.map(norm); return { raw, pieces, hay: pieces.join(" ") }; };
+  const mk = raw => {
+    const pieces = raw.map(norm);
+    const ntok = new Set(raw.flatMap(ACFConcepts.tokens).filter(w => !ACFConcepts.KEY_IGNORE.has(w))).size;   // how many meaningful words describe this field
+    return { raw, pieces, hay: pieces.join(" "), ntok };
+  };
 
   // ---------- smart matching: synonyms, autocomplete hints, typos ----------
   const { CONCEPTS, SENSITIVE, tokens, runsOf, scoreConcepts } = ACFConcepts;   // see concepts.js
@@ -69,7 +73,7 @@
     const runs = runsOf(t.raw);
     if (SENSITIVE.some(x => runs.has(x))) return (t.fc = { win: new Set(), via: new Map() });
     const ac = (t.el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
-    return (t.fc = scoreConcepts(runs, ac, (t.el.type || "").toLowerCase(), t.kind === "text"));
+    return (t.fc = scoreConcepts(runs, ac, (t.el.type || "").toLowerCase(), t.kind === "text", t.ntok));
   }
 
   function conceptsOfRule(keys) {
@@ -107,7 +111,11 @@
     return false;
   }
 
-  const directHit = (r, t) => r.keys.some(k => !/^css:/i.test(k) && norm(k) && t.hay.includes(norm(k)));
+  const directHit = (r, t) => r.keys.some(k => {
+    if (/^css:/i.test(k)) return false;
+    const n = norm(k);
+    return n && t.hay.includes(n) && (n.length > 4 || t.ntok <= 2);      // a short key like "age" must not hit "Menopause Age"
+  });
 
   function similarHit(r, t) {
     const fieldToks = new Set(t.raw.flatMap(tokens));
@@ -142,12 +150,27 @@
   }
 
   // ---------- targets ----------
+  // remembered per scan so the popup can say what was left out and why
+  let curOpts = {}, skipEls = { disabled: new Set(), readonly: new Set(), hidden: new Set(), sections: new Set() };
+  const SECTION = 'fieldset, details, [role="tabpanel"], .collapse, .collapsed, .tab-pane, .accordion-body, .accordion-collapse, .panel-collapse, .panel-body, .collapsible';
+
   function eligible(el) {
-    if (el.disabled || el.readOnly) return false;
     const t = (el.type || "").toLowerCase();
     if (SKIP.includes(t)) return false;
-    // skip invisible text fields (often bot honeypots)
-    if (t !== "radio" && t !== "checkbox" && !el.getClientRects().length) return false;
+    let off = el.disabled;
+    try { off = off || el.matches(":disabled"); } catch {}                 // also true inside <fieldset disabled>
+    if (off) { skipEls.disabled.add(el); return false; }
+    if (el.readOnly) { skipEls.readonly.add(el); return false; }
+    if (t !== "radio" && t !== "checkbox" && !el.getClientRects().length) {
+      // Hidden because a fieldset / <details> / tab / accordion is collapsed = a real section, scan it.
+      // Hidden any other way is often a bot trap, skip it.
+      let hid = null;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) { if (!n.getClientRects().length) hid = n; else break; }
+      const inSection = hid && (hid.matches(SECTION) || hid.closest(SECTION));
+      if (curOpts.hiddenSections !== false && inSection) { skipEls.sections.add(el); return true; }
+      skipEls.hidden.add(el);
+      return false;
+    }
     return true;
   }
 
@@ -203,11 +226,20 @@
   }
 
   // one ordinary field (select / text / single checkbox)
+  const legendOf = el => {
+    const fs = el.closest && el.closest("fieldset");
+    const lg = fs && (fs.querySelector(":scope > legend") || fs.querySelector("legend"));
+    return lg ? cleanHead(txt(lg)) : "";
+  };
+
   function single(el) {
     const type = (el.type || "").toLowerCase();
     const kind = type === "checkbox" ? "checkbox" : el.tagName === "SELECT" ? "select" : "text";
-    const raw = kind === "checkbox" ? [...new Set([...fieldRaw(el), ...radioLabels(el)])] : fieldRaw(el);
-    const t = { kind, el, ...mk(raw), label: kind === "checkbox" ? optLabel(el) : labelOf(el), itype: type || el.tagName.toLowerCase() };
+    let raw = kind === "checkbox" ? [...new Set([...fieldRaw(el), ...radioLabels(el)])] : fieldRaw(el);
+    const legend = legendOf(el);
+    if (!raw.length && legend) raw = [legend];                     // an unlabeled field is named by its fieldset
+    const t = { kind, el, ...mk(raw), label: kind === "checkbox" ? optLabel(el) : labelOf(el), legend, itype: type || el.tagName.toLowerCase() };
+    if (t.label === "field" && legend) t.label = legend;
     if (kind === "select")
       t.options = [...el.options].filter(o => o.value !== "" && !o.disabled).map(o => txt(o)).filter(Boolean);
     if (kind === "checkbox") t.options = ["Yes", "No"];
@@ -224,7 +256,9 @@
     };
   }
 
-  function targets() {
+  function targets(d) {
+    curOpts = d || {};
+    skipEls = { disabled: new Set(), readonly: new Set(), hidden: new Set(), sections: new Set() };
     const out = [], seen = new Set();
 
     // groups of 3+ checkboxes under one heading
@@ -254,7 +288,7 @@
         seen.add(key);
         const els = [...document.querySelectorAll('input[type="radio"]')]
           .filter(r => r.name === el.name && r.form === el.form);
-        out.push({ kind: "radio", el, els, ...mk(groupRaw(el)), label: groupLabelOf(el), options: els.map(optLabel) });
+        out.push({ kind: "radio", el, els, ...mk(groupRaw(el)), label: groupLabelOf(el), legend: legendOf(el), options: els.map(optLabel) });
       } else {
         out.push(single(el));
       }
@@ -380,17 +414,23 @@
     const auto = !!opts?.auto;
     const { rules, d } = await load(opts?.profileId);
     let count = 0;
-    for (const t of targets()) {
-      if (auto && filled.has(t.el)) continue;
-      const hit = findRule(rules, t, d.smart !== false);
-      if (hit && apply(t, hit.rule.value, d)) { filled.add(t.el); count++; }
-      else if (t.members && !hit) {                      // no rule for the whole group: try each option's own rule
-        for (const m of t.members) {
-          if (auto && filled.has(m.el)) continue;
-          const h2 = findRule(rules, m, d.smart !== false);
-          if (h2 && apply(m, h2.rule.value, d)) { filled.add(m.el); count++; }
+    const done = new Set();
+    for (let pass = 0; pass < 3; pass++) {
+      let added = 0;
+      for (const t of targets(d)) {
+        if (done.has(t.el) || (auto && filled.has(t.el))) continue;
+        const hit = findRule(rules, t, d.smart !== false);
+        if (hit && apply(t, hit.rule.value, d)) { filled.add(t.el); done.add(t.el); count++; added++; }
+        else if (t.members && !hit) {                    // no rule for the whole group: try each option's own rule
+          for (const m of t.members) {
+            if (done.has(m.el) || (auto && filled.has(m.el))) continue;
+            const h2 = findRule(rules, m, d.smart !== false);
+            if (h2 && apply(m, h2.rule.value, d)) { filled.add(m.el); done.add(m.el); count++; added++; }
+          }
         }
       }
+      if (!added) break;
+      await new Promise(r => setTimeout(r, 150));        // let the page react: a "Yes" may reveal or enable more fields
     }
     return { count };
   }
@@ -404,7 +444,7 @@
 
   async function scan() {
     const { rules, d } = await load();
-    return targets().map(t => {
+    return targets(d).map(t => {
       const hit = findRule(rules, t, d.smart !== false);
       const c = [...conceptsOf(t).win][0];
       return {
@@ -412,6 +452,7 @@
         current: t.kind === "radio" ? (() => { const c = t.els.find(rChecked); return c ? optLabel(c) : null; })()
           : t.kind === "checks" ? (t.els.filter(rChecked).map(optLabel).join(", ") || null) : null,
         ruleKey: t.ruleKey || null,
+        attrName: t.el.name || "", attrId: t.el.id || "", legend: t.legend || "",
         missing: t.kind === "checks" && hit ? checksMissing(t, hit.rule.value) : null,
         partial: t.members && !hit ? t.members.filter(m => findRule(rules, m, d.smart !== false)).length : 0,
         concept: c ? CONCEPTS[c].label : null,
@@ -422,7 +463,15 @@
     });
   }
 
-  window.__acf = { fill, undo, scan, buttons: listButtons };
+  // what the last scan left out (disabled / read-only / hidden) and how many collapsed-section fields it included
+  async function skipsInfo() {
+    const { d } = await load();
+    targets(d);
+    const pack = set => ({ count: set.size, labels: [...set].slice(0, 12).map(labelOf) });
+    return { disabled: pack(skipEls.disabled), readonly: pack(skipEls.readonly), hidden: pack(skipEls.hidden), sections: skipEls.sections.size };
+  }
+
+  window.__acf = { fill, undo, scan, buttons: listButtons, skips: skipsInfo };
 
   // ---------- auto-fill on chosen sites ----------
   function topHost() {
