@@ -31,7 +31,8 @@
   function suggestMappings(fields, headers, used) {
     const A = root.ACFConcepts;
     const toks = s => [...new Set(A.tokens(s).filter(t => !A.KEY_IGNORE.has(t)))];
-    const sim = (a, b) => a === b ? 1 : (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)) ? 0.85 : 0);
+    // smoke~smoker counts, but preg~preghist (a section tag) does not: the words may differ by at most 3 letters
+    const sim = (a, b) => a === b ? 1 : (a.length >= 4 && b.length >= 4 && Math.abs(a.length - b.length) <= 3 && (a.startsWith(b) || b.startsWith(a)) ? 0.85 : 0);
     const cols = headers.map((h, i) => ({ h, i, t: toks(h) }))
       .filter(c => c.h && !c.h.startsWith("#") && c.t.length && (!used || used[c.i]));
     const out = [];

@@ -71,7 +71,7 @@ function frameNote() {
   if (!rs.length) return "";
   const bad = rs.filter(r => r.status !== "ok");
   return `${rs.length - bad.length}/${rs.length} frames reachable` +
-    (bad.length ? ` (${bad.map(r => `${r.frame.name}: ${r.status}`).join(", ")})` : "");
+    (bad.length ? ` (${bad.map(r => `${r.frame.name}: ${r.status}${r.error ? " - " + r.error.slice(0, 80) : ""}`).join(", ")})` : "");
 }
 
 /* ---------- tabs ---------- */
@@ -189,7 +189,7 @@ function foundItem(f) {
 
   const bad = f.matched && f.resolved === false;
   const dot = h("span", { class: "dot" + (bad ? " bad" : f.matched ? " ok" : "") });
-  const meta = h("div", { class: "meta" }, h("b", { title: f.label }, f.label),
+  const nameEl = h("div", { class: "meta" }, h("b", { title: f.label }, f.label),
     h("small", {}, f.type + (f.itype && f.itype !== f.type && f.type === "text" ? " · " + f.itype : "") +
       (!f.matched && f.concept ? " · looks like: " + f.concept : "") +
       ((f.type === "radio" || f.type === "checks") && f.current ? " · selected now: " + f.current : "") +
@@ -205,7 +205,7 @@ function foundItem(f) {
         $("#rules").lastElementChild.querySelector(".answer").focus();
       } }, "+ Rule");
 
-  const li = h("li", { class: "found" }, h("div", { class: "top" }, dot, meta, right));
+  const li = h("li", { class: "found" }, h("div", { class: "top" }, dot, nameEl, right));
 
   if (f.matched) {
     li.append(h("div", { class: "line" + (bad ? " bad" : "") },
@@ -254,20 +254,24 @@ function foundItem(f) {
 }
 
 $("#scan").onclick = async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let res = [];
-  try { res = await Frames.run(tab.id, "scan", null, frameSel); } catch {}
-  annotateFrames(res);
-  const found = res.filter(r => r.status === "ok")
-    .flatMap(r => r.value.map(f => ({ ...f, frame: res.length > 1 ? r.frame.name : "" })));
-  lastFound = found;
-  const notes = await skipNotes(tab.id);
   const ul = $("#found");
-  if (!found.length) {
-    ul.replaceChildren(h("li", { class: "empty" }, `Nothing found. ${frameNote()}`), ...notes);
-    return;
+  ul.replaceChildren(h("li", { class: "empty" }, "Scanning…"));
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    let res = [];
+    try { res = await Frames.run(tab.id, "scan", null, frameSel); } catch {}
+    annotateFrames(res);
+    const found = res.filter(r => r.status === "ok")
+      .flatMap(r => (r.value || []).map(f => ({ ...f, frame: res.length > 1 ? r.frame.name : "" })));
+    lastFound = found;
+    // draw the fields first; one field that can't be drawn must not blank the whole list
+    const rows = found.map(f => { try { return foundItem(f); } catch (e) { return h("li", { class: "empty" }, `${f.label}: couldn't be shown (${e.message})`); } });
+    ul.replaceChildren(...(rows.length ? rows : [h("li", { class: "empty" }, `Nothing found. ${frameNote()}`)]),
+      ...(rows.length ? [h("li", { class: "empty" }, frameNote())] : []));
+    ul.append(...(await skipNotes(tab.id)));
+  } catch (e) {
+    ul.replaceChildren(h("li", { class: "empty" }, `Scan failed: ${e.message}`));
   }
-  ul.replaceChildren(...found.map(foundItem), h("li", { class: "empty" }, frameNote()), ...notes);
 };
 
 /* ---------- fill / undo ---------- */

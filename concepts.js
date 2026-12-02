@@ -72,14 +72,19 @@
     return runs;
   }
 
+  // words that mean "this is about someone else": a "Mother's first name" field is not the patient's first name
+  const QUALIFIERS = new Set(["mother", "father", "spouse", "guardian", "emergency", "informant", "relative", "sibling", "child",
+    "parent", "referring", "maiden", "husband", "wife", "partner", "kin", "nok"]);
+  const synQual = syn => [...QUALIFIERS].some(q => syn.includes(q));
+
   // which concept(s) fit best? (longest synonym wins, so "email address" is email, not address)
-  function scoreConcepts(runs, ac, itype, isText, nTok) {
+  function scoreConcepts(runs, ac, itype, isText, nTok, hasQual) {
     const score = new Map(), via = new Map();
     const bump = (c, sc, how) => { if (sc > (score.get(c) || 0)) { score.set(c, sc); via.set(c, how); } };
     for (const [c, def] of Object.entries(CONCEPTS)) {
       if (def.ac && def.ac.some(x => ac.includes(x))) bump(c, 100, "autocomplete");
-      if (isText && def.types && def.types.includes(itype)) bump(c, 90, "type");
-      for (const syn of def.syn) if (runs.has(syn) && (syn.length > 4 || !nTok || nTok <= 2)) bump(c, syn.length, "synonym");   // short words need a short field name
+      if (isText && !hasQual && def.types && def.types.includes(itype)) bump(c, 90, "type");
+      for (const syn of def.syn) if (runs.has(syn) && (syn.length > 4 || !nTok || nTok <= 2) && (!hasQual || synQual(syn))) bump(c, syn.length, "synonym");   // short words need a short field name
     }
     const max = Math.max(0, ...score.values());
     const win = new Set([...score].filter(([, v]) => v === max).map(([c]) => c));
@@ -94,6 +99,7 @@
   function keyWin(key) {
     const tk = tokens(key).filter(t => !KEY_IGNORE.has(t));
     if (!tk.length) return new Set();
+    const keyQual = tk.some(w => QUALIFIERS.has(w));
     const best = new Map();                                  // concept -> { sc: synonym length, cover: share of header words }
     for (let i = 0; i < tk.length; i++) {
       let acc = "";
@@ -101,6 +107,7 @@
         acc += tk[j];
         for (const [c, def] of Object.entries(CONCEPTS)) {
           if (!def.syn.includes(acc)) continue;
+          if (keyQual && !synQual(acc)) continue;          // "mother's first name" is not the generic first name
           const b = best.get(c);
           if (!b || acc.length > b.sc) best.set(c, { sc: acc.length, cover: (j - i + 1) / tk.length });
         }
@@ -117,5 +124,5 @@
     const c = [...keyWin(key)][0];
     return c ? CONCEPTS[c].label : null;
   };
-  root.ACFConcepts = { CONCEPTS, SENSITIVE, KEY_IGNORE, tokens, runsOf, scoreConcepts, keyWin, guess };
+  root.ACFConcepts = { CONCEPTS, SENSITIVE, KEY_IGNORE, QUALIFIERS, tokens, runsOf, scoreConcepts, keyWin, guess };
 })();

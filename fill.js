@@ -62,7 +62,8 @@
   const mk = raw => {
     const pieces = raw.map(norm);
     const ntok = new Set(raw.flatMap(ACFConcepts.tokens).filter(w => !ACFConcepts.KEY_IGNORE.has(w))).size;   // how many meaningful words describe this field
-    return { raw, pieces, hay: pieces.join(" "), ntok };
+    const quals = [...new Set(raw.flatMap(ACFConcepts.tokens).filter(w => ACFConcepts.QUALIFIERS.has(w)))];
+    return { raw, pieces, hay: pieces.join(" "), ntok, quals };
   };
 
   // ---------- smart matching: synonyms, autocomplete hints, typos ----------
@@ -73,7 +74,7 @@
     const runs = runsOf(t.raw);
     if (SENSITIVE.some(x => runs.has(x))) return (t.fc = { win: new Set(), via: new Map() });
     const ac = (t.el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
-    return (t.fc = scoreConcepts(runs, ac, (t.el.type || "").toLowerCase(), t.kind === "text", t.ntok));
+    return (t.fc = scoreConcepts(runs, ac, (t.el.type || "").toLowerCase(), t.kind === "text", t.ntok, t.quals.length > 0));
   }
 
   function conceptsOfRule(keys) {
@@ -111,11 +112,21 @@
     return false;
   }
 
-  const directHit = (r, t) => r.keys.some(k => {
-    if (/^css:/i.test(k)) return false;
-    const n = norm(k);
-    return n && t.hay.includes(n) && (n.length > 4 || t.ntok <= 2);      // a short key like "age" must not hit "Menopause Age"
-  });
+  // length of the longest rule key found in the field's text (0 = no match)
+  function directLen(r, t) {
+    let best = 0;
+    for (const k of r.keys) {
+      if (/^css:/i.test(k)) continue;
+      const n = norm(k);
+      if (!n || !t.hay.includes(n)) continue;
+      if (n.length <= 4 && t.ntok > 2) continue;                       // a short key like "age" must not hit "Menopause Age"
+      const kq = ACFConcepts.tokens(k).filter(w => ACFConcepts.QUALIFIERS.has(w));
+      if (t.quals.some(q => !kq.includes(q))) continue;                 // field is about someone else ("Mother's first name")
+      best = Math.max(best, n.length);
+    }
+    return best;
+  }
+  const directHit = (r, t) => directLen(r, t) > 0;
 
   function similarHit(r, t) {
     const fieldToks = new Set(t.raw.flatMap(tokens));
@@ -141,11 +152,19 @@
       return r ? { rule: r, how: "name" } : null;
     }
     const fc = conceptsOf(t);
-    for (const r of rules)
-      for (const c of r.concepts)
-        if (fc.win.has(c)) return { rule: r, how: directHit(r, t) ? "name" : fc.via.get(c) };
-    for (const r of rules) if (!conflicts(r, fc) && directHit(r, t)) return { rule: r, how: "name" };
-    for (const r of rules) if (!conflicts(r, fc) && similarHit(r, t)) return { rule: r, how: "similar" };
+    // Excel record first, then the profile. Within each: the most specific field-name match, then synonyms.
+    const lists = [rules.filter(r => r.src === "record"), rules.filter(r => r.src !== "record")];
+    for (const list of lists) {
+      let best = null, len = 0;
+      for (const r of list) {
+        if (conflicts(r, fc)) continue;
+        const L = directLen(r, t);
+        if (L > len) { best = r; len = L; }
+      }
+      if (best) return { rule: best, how: "name" };
+      for (const r of list) for (const c of r.concepts) if (fc.win.has(c)) return { rule: r, how: fc.via.get(c) };
+    }
+    for (const list of lists) for (const r of list) if (!conflicts(r, fc) && similarHit(r, t)) return { rule: r, how: "similar" };
     return null;
   }
 
